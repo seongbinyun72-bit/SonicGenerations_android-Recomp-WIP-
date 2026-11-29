@@ -2,10 +2,11 @@ name: Build Sonic Generations Android APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
     paths:
       - "source-part-00.bin"
       - "source-part-01.bin"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
@@ -41,9 +42,15 @@ jobs:
           test -n "$PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Fix SDK setup script path
+      - name: Fix SDK setup script root path
         run: |
-          sed -i 's|ROOT="$(cd "$(dirname "$0")/.." && pwd)"|ROOT="$(cd "$(dirname "$0")" && pwd)"|' "$PROJECT_DIR/android_sdk.sh"
+          python3 - "$PROJECT_DIR/android_sdk.sh" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          lines = p.read_text().splitlines()
+          lines[7] = 'ROOT="$(cd "$(dirname "$0")" && pwd)"'
+          p.write_text("\n".join(lines) + "\n")
+          PY
           chmod +x "$PROJECT_DIR/build_android_debug.sh" "$PROJECT_DIR/android_sdk.sh" "$PROJECT_DIR/android/gradlew"
 
       - name: Build ARM64 debug APK
