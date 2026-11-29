@@ -1,0 +1,60 @@
+name: Build Sonic Generations Android APK
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "source-part-00.bin"
+      - "source-part-01.bin"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Check uploaded source parts
+        run: |
+          test -s source-part-00.bin
+          test -s source-part-01.bin
+          ls -lh source-part-*.bin
+
+      - name: Reassemble source archive
+        run: |
+          cat source-part-00.bin source-part-01.bin > sonic-generations-source.zip
+          unzip -tq sonic-generations-source.zip
+          mkdir source
+          unzip -q sonic-generations-source.zip -d source
+          PROJECT_DIR="$(find source -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          test -n "$PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Fix SDK setup script path
+        run: |
+          sed -i 's|ROOT="$(cd "$(dirname "$0")/.." && pwd)"|ROOT="$(cd "$(dirname "$0")" && pwd)"|' "$PROJECT_DIR/android_sdk.sh"
+          chmod +x "$PROJECT_DIR/build_android_debug.sh" "$PROJECT_DIR/android_sdk.sh" "$PROJECT_DIR/android/gradlew"
+
+      - name: Build ARM64 debug APK
+        run: |
+          cd "$PROJECT_DIR"
+          bash ./build_android_debug.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: sonic-generations-android-arm64-debug
+          path: "$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+          if-no-files-found: error
+          retention-days: 14
