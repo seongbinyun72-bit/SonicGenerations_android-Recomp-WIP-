@@ -30,23 +30,30 @@ jobs:
 
       - name: Check uploaded source parts
         run: |
+          set -e
           test -s source-part-00.bin
           test -s source-part-01.bin
 
       - name: Reassemble source archive
         run: |
+          set -e
+
           cat source-part-00.bin source-part-01.bin > sonic-generations-source.zip
           unzip -tq sonic-generations-source.zip
-          mkdir source
+
+          mkdir -p source
           unzip -q sonic-generations-source.zip -d source
 
           PROJECT_DIR="$(find source -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           test -n "$PROJECT_DIR"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Get PPC legacy inventory and recovery tool
         run: |
+          set -e
+
           REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
 
           git clone --depth 1 --filter=blob:none --sparse \
@@ -61,6 +68,8 @@ jobs:
 
       - name: Recover missing PPC guest entry points
         run: |
+          set -e
+
           GENERATED_DIR="$PROJECT_DIR/port/generated/default"
           REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
           RECOVERY_DIR="$GENERATED_DIR/entry-recovery"
@@ -81,67 +90,79 @@ jobs:
           test -s "$RECOVERY_DIR/guest_entry_recovery.h"
           test -s "$RECOVERY_DIR/guest-entry-audit.json"
 
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(int(x["address"]) == 0x8310BEE0 for x in d["recovered"]), "8310BEE0 recovery missing"' "$RECOVERY_DIR/guest-entry-audit.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(int(x["address"]) == 0x8310BEE0 for x in d["recovered"]), "8310BEE0 recovery missing"' \
+            "$RECOVERY_DIR/guest-entry-audit.json"
 
-          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_init.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_init.cpp' "$SOURCES_CMAKE"
+          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_init.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_init.cpp' \
+            "$SOURCES_CMAKE"
 
-          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_register.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_register.cpp' "$SOURCES_CMAKE"
+          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_register.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_register.cpp' \
+            "$SOURCES_CMAKE"
 
           grep -q 'entry-recovery/sonicgenerations_init.cpp' "$SOURCES_CMAKE"
           grep -q 'entry-recovery/sonicgenerations_register.cpp' "$SOURCES_CMAKE"
 
           if ! grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"; then
-            sed -i '$i\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"
+            sed -i '$i\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/guest_entry_recovery.cpp' \
+              "$SOURCES_CMAKE"
           fi
 
           grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"
 
-      - 
+          echo "PPC guest entry recovery completed."
+
       - name: Fix SDK patch path
         run: |
           set -e
 
-          PATCH_FILE="$(find "$PROJECT_DIR" \
+          EXPECTED_DIR="$(dirname "$PROJECT_DIR")/android/patches"
+          EXPECTED_PATCH="$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
+
+          mkdir -p "$EXPECTED_DIR"
+
+          PATCH_FILE="$(find "$GITHUB_WORKSPACE/source" \
             -type f \
             -name "rexglue-sdk-v0.10.0.patch" \
             -print -quit)"
 
           if [ -z "$PATCH_FILE" ]; then
-            echo "ERROR: rexglue-sdk-v0.10.0.patch was not found in project."
-            find "$PROJECT_DIR" -maxdepth 5 -type d -name patches -print
+            echo "ERROR: SDK patch file was not found."
+            find "$GITHUB_WORKSPACE/source" -type d -name patches -print
             exit 1
           fi
 
-          echo "Found patch: $PATCH_FILE"
+          echo "Found SDK patch: $PATCH_FILE"
 
-          EXPECTED_DIR="$(dirname "$PROJECT_DIR")/android/patches"
-          mkdir -p "$EXPECTED_DIR"
+          if [ "$PATCH_FILE" != "$EXPECTED_PATCH" ]; then
+            cp "$PATCH_FILE" "$EXPECTED_PATCH"
+          fi
 
-          ln -sf "$PATCH_FILE" \
-            "$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
+          test -s "$EXPECTED_PATCH"
 
           chmod +x "$PROJECT_DIR/build_android_debug.sh"
           chmod +x "$PROJECT_DIR/android_sdk.sh"
           chmod +x "$PROJECT_DIR/android/gradlew"
 
-          test -s "$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
-
       - name: Build ARM64 debug APK
         run: |
-          cd "$PROJECT_DIR"
-          bash ./build_android_debug.sh
-
-
-      - name: Build ARM64 debug APK
-        run: |
+          set -e
           cd "$PROJECT_DIR"
           bash ./build_android_debug.sh
 
       - name: Prepare APK artifact
         run: |
+          set -e
+
           APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            find "$PROJECT_DIR/android" -type f -name "*.apk" -print
+            exit 1
+          fi
+
           cp "$APK" "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
+
           ls -lh "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
 
       - name: Upload APK artifact
