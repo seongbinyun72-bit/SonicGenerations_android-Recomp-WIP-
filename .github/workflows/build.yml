@@ -96,11 +96,41 @@ jobs:
 
           grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"
 
-      - name: Fix SDK setup script
+      - 
+      - name: Fix SDK patch path
         run: |
+          set -e
+
+          PATCH_FILE="$(find "$PROJECT_DIR" \
+            -type f \
+            -name "rexglue-sdk-v0.10.0.patch" \
+            -print -quit)"
+
+          if [ -z "$PATCH_FILE" ]; then
+            echo "ERROR: rexglue-sdk-v0.10.0.patch was not found in project."
+            find "$PROJECT_DIR" -maxdepth 5 -type d -name patches -print
+            exit 1
+          fi
+
+          echo "Found patch: $PATCH_FILE"
+
+          EXPECTED_DIR="$(dirname "$PROJECT_DIR")/android/patches"
+          mkdir -p "$EXPECTED_DIR"
+
+          ln -sf "$PATCH_FILE" \
+            "$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
+
           chmod +x "$PROJECT_DIR/build_android_debug.sh"
           chmod +x "$PROJECT_DIR/android_sdk.sh"
           chmod +x "$PROJECT_DIR/android/gradlew"
+
+          test -s "$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
+
+      - name: Build ARM64 debug APK
+        run: |
+          cd "$PROJECT_DIR"
+          bash ./build_android_debug.sh
+
 
       - name: Build ARM64 debug APK
         run: |
