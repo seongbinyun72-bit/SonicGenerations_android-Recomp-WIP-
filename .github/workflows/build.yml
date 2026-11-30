@@ -111,25 +111,41 @@ jobs:
 
           echo "PPC guest entry recovery completed."
 
-      - name: Fix SDK patch path
+      -      - name: Restore all Android SDK patches
         run: |
-          set -e
+          set -euo pipefail
 
-          EXPECTED_DIR="$(dirname "$PROJECT_DIR")/android/patches"
-          EXPECTED_PATCH="$EXPECTED_DIR/rexglue-sdk-v0.10.0.patch"
+          PATCH_REPO="$RUNNER_TEMP/sonic-generations-patches"
+          PATCH_DIR="$GITHUB_WORKSPACE/source/android/patches"
 
-          mkdir -p "$EXPECTED_DIR"
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/Player124413/Sonic-Generations-recomp-android-and-pc-edition.git \
+            "$PATCH_REPO"
 
-          PATCH_FILE="$(find "$GITHUB_WORKSPACE/source" \
-            -type f \
-            -name "rexglue-sdk-v0.10.0.patch" \
-            -print -quit)"
+          git -C "$PATCH_REPO" sparse-checkout set android/patches
 
-          if [ -z "$PATCH_FILE" ]; then
-            echo "ERROR: SDK patch file was not found."
-            find "$GITHUB_WORKSPACE/source" -type d -name patches -print
-            exit 1
-          fi
+          mkdir -p "$PATCH_DIR"
+          cp -a "$PATCH_REPO/android/patches/." "$PATCH_DIR/"
+
+          for patch in \
+            rexglue-sdk-v0.10.0.patch \
+            rexglue-sdk-v0.10.0-android.patch \
+            rexglue-sdk-v0.10.0-android-perf.patch \
+            rexglue-sdk-v0.10.0-tolerant-dispatch.patch \
+            rexglue-sdk-v0.10.0-android-custom-vulkan.patch \
+            rexglue-sdk-v0.10.0-fps-cap.patch \
+            rexglue-sdk-v0.10.0-android-quiet.patch \
+            rexglue-sdk-v0.10.0-signal-chain.patch \
+            rexglue-sdk-v0.10.0-join-once.patch
+          do
+            test -s "$PATCH_DIR/$patch"
+            echo "PATCH OK: $patch"
+          done
+
+          chmod +x "$PROJECT_DIR/build_android_debug.sh"
+          chmod +x "$PROJECT_DIR/android_sdk.sh"
+          chmod +x "$PROJECT_DIR/android/gradlew"
+      
 
           echo "Found SDK patch: $PATCH_FILE"
 
