@@ -44,24 +44,34 @@ jobs:
 
       - name: Get PPC legacy inventory and recovery tool
         run: |
-          git clone --depth 1 --filter=blob:none --sparse \
+          REF_COMMIT="9624918d696d4117b425a3cdfe486e66b67fef70"
+          REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
+
+          git clone --filter=blob:none --no-checkout \
             https://github.com/Player124413/Sonic-Generations-Recomp.git \
-            "$RUNNER_TEMP/sonic-generations-reference"
-          git -C "$RUNNER_TEMP/sonic-generations-reference" \
-            sparse-checkout set ppc rex/tools/recover_guest_entries.py
-          test "$(git -C "$RUNNER_TEMP/sonic-generations-reference" rev-parse HEAD)" = \
-            "9624918d696d4117b425a3cdfe486e66b67fef70"
-          test -s "$RUNNER_TEMP/sonic-generations-reference/ppc/ppc_recomp.372.cpp"
-          test -s "$RUNNER_TEMP/sonic-generations-reference/ppc/ppc_recomp.373.cpp"
-          test -s "$RUNNER_TEMP/sonic-generations-reference/rex/tools/recover_guest_entries.py"
+            "$REF_DIR"
+
+          git -C "$REF_DIR" fetch --depth 1 origin "$REF_COMMIT"
+          git -C "$REF_DIR" checkout --detach FETCH_HEAD
+
+          git -C "$REF_DIR" sparse-checkout init --cone
+          git -C "$REF_DIR" sparse-checkout set ppc rex/tools
+
+          test "$(git -C "$REF_DIR" rev-parse HEAD)" = "$REF_COMMIT"
+          test -s "$REF_DIR/ppc/ppc_recomp.372.cpp"
+          test -s "$REF_DIR/ppc/ppc_recomp.373.cpp"
+          test -s "$REF_DIR/rex/tools/recover_guest_entries.py"
 
       - name: Recover missing PPC guest entry points
         run: |
           GENERATED_DIR="$PROJECT_DIR/port/generated/default"
-          python3 "$RUNNER_TEMP/sonic-generations-reference/rex/tools/recover_guest_entries.py" \
-            --legacy-root "$RUNNER_TEMP/sonic-generations-reference/ppc" \
+          REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
+
+          python3 "$REF_DIR/rex/tools/recover_guest_entries.py" \
+            --legacy-root "$REF_DIR/ppc" \
             --generated-dir "$GENERATED_DIR" \
             --output-dir "$GENERATED_DIR"
+
           python3 - <<'PY'
           import json
           import os
@@ -72,18 +82,24 @@ jobs:
           recovered = {entry["address"] for entry in report["recovered"]}
           required = {0x8310BEE0, 0x8310CF08}
           missing = required - recovered
+
           if missing:
-              raise SystemExit("Required crash-path entries were not recovered: " +
-                               ", ".join(f"0x{x:08X}" for x in sorted(missing)))
+              raise SystemExit(
+                  "Required crash-path entries were not recovered: "
+                  + ", ".join(f"0x{x:08X}" for x in sorted(missing))
+              )
+
           cmake = generated / "sources.cmake"
           text = cmake.read_text()
           source = "    ${CMAKE_CURRENT_LIST_DIR}/guest_entry_recovery.cpp\n"
+
           if source.strip() not in text:
               marker = "set(GENERATED_SOURCES\n"
               if text.count(marker) != 1:
                   raise SystemExit("Could not locate GENERATED_SOURCES in sources.cmake")
               text = text.replace(marker, marker + source, 1)
               cmake.write_text(text)
+
           for name in (
               "guest_entry_recovery.cpp",
               "guest_entry_recovery.h",
@@ -91,6 +107,7 @@ jobs:
           ):
               if not (generated / name).is_file():
                   raise SystemExit(f"Recovery output missing: {name}")
+
           print("PPC guest-entry recovery generated and added to CMake.")
           PY
 
@@ -99,14 +116,18 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
+
           p = Path(os.environ["PROJECT_DIR"]) / "android_sdk.sh"
           s = p.read_text()
+
           s = s.replace(
               'ROOT="$(cd "$(dirname "$0")/.." && pwd)"',
               'ROOT="$(cd "$(dirname "$0")" && pwd)"'
           )
+
           p.write_text(s)
           PY
+
           chmod +x "$PROJECT_DIR/build_android_debug.sh"
           chmod +x "$PROJECT_DIR/android_sdk.sh"
           chmod +x "$PROJECT_DIR/android/gradlew"
@@ -130,3 +151,4 @@ jobs:
           path: SonicGenerations-Android.apk
           if-no-files-found: error
           retention-days: 14
+      
