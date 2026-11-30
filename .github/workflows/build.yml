@@ -49,7 +49,7 @@ jobs:
           p = pathlib.Path(sys.argv[1])
           lines = p.read_text().splitlines()
           lines[7] = 'ROOT="$(cd "$(dirname "$0")" && pwd)"'
-          p.write_text("\n".join(lines) + "\n")
+          p.write_text("\\n".join(lines) + "\\n")
           PY
           chmod +x "$PROJECT_DIR/build_android_debug.sh" "$PROJECT_DIR/android_sdk.sh" "$PROJECT_DIR/android/gradlew"
 
@@ -57,11 +57,17 @@ jobs:
         run: |
           cd "$PROJECT_DIR"
           bash ./build_android_debug.sh
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
           name: sonic-generations-android-arm64-debug
-          path: "$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+          path: source/Sonic-Generations-recomp-android-and-pc-edition-PC/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+'''
+p=Path("/mnt/data/sonic-generations-build-final.yml")
+p.write_text(content)
+print(p)
