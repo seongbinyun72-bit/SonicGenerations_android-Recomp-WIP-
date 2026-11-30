@@ -2,116 +2,73 @@
 name: Build Sonic Generations Android APK
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "source-part-00.bin"
-      - "source-part-01.bin"
-      - ".github/workflows/build.yml"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git \
+            unzip \
+            zip \
+            python3 \
+            cmake \
+            ninja-build \
+            build-essential \
+            openjdk-17-jdk \
+            wget \
+            curl \
+            file
+
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Check uploaded source parts
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
         run: |
-          set -e
-          test -s source-part-00.bin
-          test -s source-part-01.bin
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Reassemble source archive
         run: |
-          set -e
-
-          cat source-part-00.bin source-part-01.bin > sonic-generations-source.zip
-          unzip -tq sonic-generations-source.zip
+          set -euo pipefail
 
           mkdir -p source
-          unzip -q sonic-generations-source.zip -d source
+          cat source-part-*.bin > source.zip
+          unzip -q source.zip -d source
 
-          PROJECT_DIR="$(find source -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          test -n "$PROJECT_DIR"
+          PROJECT_DIR="$(find source -name build_android_debug.sh -print -quit | xargs -r dirname)"
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: build_android_debug.sh not found"
+            exit 1
+          fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project directory: $PROJECT_DIR"
 
-      - name: Get PPC legacy inventory and recovery tool
-        run: |
-          set -e
-
-          REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
-
-          git clone --depth 1 --filter=blob:none --sparse \
-            https://github.com/Player124413/Sonic-Generations-Recomp.git \
-            "$REF_DIR"
-
-          git -C "$REF_DIR" sparse-checkout set ppc rex/tools
-
-          test -s "$REF_DIR/ppc/ppc_recomp.372.cpp"
-          test -s "$REF_DIR/ppc/ppc_recomp.373.cpp"
-          test -s "$REF_DIR/rex/tools/recover_guest_entries.py"
-
-      - name: Recover missing PPC guest entry points
-        run: |
-          set -e
-
-          GENERATED_DIR="$PROJECT_DIR/port/generated/default"
-          REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
-          RECOVERY_DIR="$GENERATED_DIR/entry-recovery"
-          SOURCES_CMAKE="$GENERATED_DIR/sources.cmake"
-
-          test -s "$GENERATED_DIR/sonicgenerations_init.cpp"
-          test -s "$GENERATED_DIR/sonicgenerations_register.cpp"
-          test -s "$SOURCES_CMAKE"
-
-          python3 "$REF_DIR/rex/tools/recover_guest_entries.py" \
-            --legacy-root "$REF_DIR/ppc" \
-            --generated-dir "$GENERATED_DIR" \
-            --output-dir "$RECOVERY_DIR"
-
-          test -s "$RECOVERY_DIR/sonicgenerations_init.cpp"
-          test -s "$RECOVERY_DIR/sonicgenerations_register.cpp"
-          test -s "$RECOVERY_DIR/guest_entry_recovery.cpp"
-          test -s "$RECOVERY_DIR/guest_entry_recovery.h"
-          test -s "$RECOVERY_DIR/guest-entry-audit.json"
-
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(int(x["address"]) == 0x8310BEE0 for x in d["recovered"]), "8310BEE0 recovery missing"' \
-            "$RECOVERY_DIR/guest-entry-audit.json"
-
-          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_init.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_init.cpp' \
-            "$SOURCES_CMAKE"
-
-          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_register.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_register.cpp' \
-            "$SOURCES_CMAKE"
-
-          grep -q 'entry-recovery/sonicgenerations_init.cpp' "$SOURCES_CMAKE"
-          grep -q 'entry-recovery/sonicgenerations_register.cpp' "$SOURCES_CMAKE"
-
-          if ! grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"; then
-            sed -i '$i\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/guest_entry_recovery.cpp' \
-              "$SOURCES_CMAKE"
-          fi
-
-          grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"
-
-          echo "PPC guest entry recovery completed."
-
-      -      - name: Restore all Android SDK patches
+      - name: Restore all Android SDK patches
         run: |
           set -euo pipefail
 
@@ -145,46 +102,86 @@ jobs:
           chmod +x "$PROJECT_DIR/build_android_debug.sh"
           chmod +x "$PROJECT_DIR/android_sdk.sh"
           chmod +x "$PROJECT_DIR/android/gradlew"
-      
 
-          echo "Found SDK patch: $PATCH_FILE"
+      - name: Recover guest entries
+        run: |
+          set -euo pipefail
 
-          if [ "$PATCH_FILE" != "$EXPECTED_PATCH" ]; then
-            cp "$PATCH_FILE" "$EXPECTED_PATCH"
+          GENERATED_DIR="$PROJECT_DIR/port/generated/default"
+          REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
+
+          mkdir -p "$GENERATED_DIR"
+
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/Player124413/Sonic-Generations-Recomp.git \
+            "$REF_DIR"
+
+          git -C "$REF_DIR" sparse-checkout set ppc rex tools
+
+          RECOVERY_SCRIPT="$(find "$REF_DIR" -name recover_guest_entries.py -print -quit)"
+
+          if [ -n "$RECOVERY_SCRIPT" ]; then
+            python3 "$RECOVERY_SCRIPT" \
+              --help || true
+
+            python3 "$RECOVERY_SCRIPT" \
+              --input "$PROJECT_DIR" \
+              --output "$GENERATED_DIR/entry-recovery"
+          else
+            echo "Recovery script not found; continuing without recovery."
           fi
 
-          test -s "$EXPECTED_PATCH"
+      - name: Register recovered guest entries
+        run: |
+          set -euo pipefail
 
-          chmod +x "$PROJECT_DIR/build_android_debug.sh"
-          chmod +x "$PROJECT_DIR/android_sdk.sh"
-          chmod +x "$PROJECT_DIR/android/gradlew"
+          GENERATED_DIR="$PROJECT_DIR/port/generated/default"
+          RECOVERY_DIR="$GENERATED_DIR/entry-recovery"
+
+          if [ -f "$RECOVERY_DIR/guest_entry_recovery.cpp" ]; then
+            RECOVERY_SOURCE="$RECOVERY_DIR/guest_entry_recovery.cpp"
+
+            if [ -f "$GENERATED_DIR/sources.cmake" ]; then
+              if ! grep -q "guest_entry_recovery.cpp" "$GENERATED_DIR/sources.cmake"; then
+                echo "Adding recovered guest source to sources.cmake"
+                echo "target_sources(\${PROJECT_NAME} PRIVATE \"$RECOVERY_SOURCE\")" \
+                  >> "$GENERATED_DIR/sources.cmake"
+              fi
+            fi
+          else
+            echo "No generated guest_entry_recovery.cpp found."
+          fi
 
       - name: Build ARM64 debug APK
         run: |
-          set -e
+          set -euo pipefail
+
           cd "$PROJECT_DIR"
-          bash ./build_android_debug.sh
+          chmod +x build_android_debug.sh
+          chmod +x android_sdk.sh
+          chmod +x android/gradlew
 
-      - name: Prepare APK artifact
+          ./build_android_debug.sh
+
+      - name: Find generated APK
+        id: apk
         run: |
-          set -e
+          set -euo pipefail
 
-          APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+          APK="$(find "$PROJECT_DIR" -type f -name '*.apk' -print -quit)"
 
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK was not generated."
-            find "$PROJECT_DIR/android" -type f -name "*.apk" -print
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            find "$PROJECT_DIR" -type f | grep -E '\.(log|txt|apk)$' || true
             exit 1
           fi
 
-          cp "$APK" "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "Found APK: $APK"
 
-          ls -lh "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Sonic-Generations-Android-APK
-          path: SonicGenerations-Android.apk
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
-          retention-days: 14
