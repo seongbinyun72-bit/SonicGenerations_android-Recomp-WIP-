@@ -1,3 +1,4 @@
+
 name: Build Sonic Generations Android APK
 
 on:
@@ -38,6 +39,7 @@ jobs:
           unzip -tq sonic-generations-source.zip
           mkdir source
           unzip -q sonic-generations-source.zip -d source
+
           PROJECT_DIR="$(find source -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           test -n "$PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
@@ -60,22 +62,41 @@ jobs:
         run: |
           GENERATED_DIR="$PROJECT_DIR/port/generated/default"
           REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
+          RECOVERY_DIR="$GENERATED_DIR/entry-recovery"
+          SOURCES_CMAKE="$GENERATED_DIR/sources.cmake"
+
+          test -s "$GENERATED_DIR/sonicgenerations_init.cpp"
+          test -s "$GENERATED_DIR/sonicgenerations_register.cpp"
+          test -s "$SOURCES_CMAKE"
 
           python3 "$REF_DIR/rex/tools/recover_guest_entries.py" \
             --legacy-root "$REF_DIR/ppc" \
             --generated-dir "$GENERATED_DIR" \
-            --output-dir "$GENERATED_DIR"
+            --output-dir "$RECOVERY_DIR"
 
-          test -s "$GENERATED_DIR/guest_entry_recovery.cpp"
-          test -s "$GENERATED_DIR/guest_entry_recovery.h"
-          test -s "$GENERATED_DIR/guest-entry-audit.json"
+          test -s "$RECOVERY_DIR/sonicgenerations_init.cpp"
+          test -s "$RECOVERY_DIR/sonicgenerations_register.cpp"
+          test -s "$RECOVERY_DIR/guest_entry_recovery.cpp"
+          test -s "$RECOVERY_DIR/guest_entry_recovery.h"
+          test -s "$RECOVERY_DIR/guest-entry-audit.json"
 
-          grep -q '"address": 2198949600' "$GENERATED_DIR/guest-entry-audit.json" || \
-          grep -qi '8310BEE0' "$GENERATED_DIR/guest-entry-audit.json"
+          grep -qi '8310BEE0' "$RECOVERY_DIR/guest-entry-audit.json"
 
-          grep -q 'guest_entry_recovery.cpp' "$GENERATED_DIR/sources.cmake" || \
-            sed -i '/set(GENERATED_SOURCES/a\    ${CMAKE_CURRENT_LIST_DIR}/guest_entry_recovery.cpp' \
-              "$GENERATED_DIR/sources.cmake"
+          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_init.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_init.cpp' \
+            "$SOURCES_CMAKE"
+
+          sed -i '\|${CMAKE_CURRENT_LIST_DIR}/sonicgenerations_register.cpp|c\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/sonicgenerations_register.cpp' \
+            "$SOURCES_CMAKE"
+
+          grep -q 'entry-recovery/sonicgenerations_init.cpp' "$SOURCES_CMAKE"
+          grep -q 'entry-recovery/sonicgenerations_register.cpp' "$SOURCES_CMAKE"
+
+          if ! grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"; then
+            sed -i '$i\    ${CMAKE_CURRENT_LIST_DIR}/entry-recovery/guest_entry_recovery.cpp' \
+              "$SOURCES_CMAKE"
+          fi
+
+          grep -q 'entry-recovery/guest_entry_recovery.cpp' "$SOURCES_CMAKE"
 
       - name: Fix SDK setup script
         run: |
@@ -95,6 +116,7 @@ jobs:
         run: |
           APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK"
+
           cp "$APK" "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
           ls -lh "$GITHUB_WORKSPACE/SonicGenerations-Android.apk"
 
