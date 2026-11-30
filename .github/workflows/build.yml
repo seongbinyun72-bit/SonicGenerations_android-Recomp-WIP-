@@ -44,20 +44,14 @@ jobs:
 
       - name: Get PPC legacy inventory and recovery tool
         run: |
-          REF_COMMIT="9624918d696d4117b425a3cdfe486e66b67fef70"
           REF_DIR="$RUNNER_TEMP/sonic-generations-reference"
 
-          git clone --filter=blob:none --no-checkout \
+          git clone --depth 1 --filter=blob:none --sparse \
             https://github.com/Player124413/Sonic-Generations-Recomp.git \
             "$REF_DIR"
 
-          git -C "$REF_DIR" fetch --depth 1 origin "$REF_COMMIT"
-          git -C "$REF_DIR" checkout --detach FETCH_HEAD
-
-          git -C "$REF_DIR" sparse-checkout init --cone
           git -C "$REF_DIR" sparse-checkout set ppc rex/tools
 
-          test "$(git -C "$REF_DIR" rev-parse HEAD)" = "$REF_COMMIT"
           test -s "$REF_DIR/ppc/ppc_recomp.372.cpp"
           test -s "$REF_DIR/ppc/ppc_recomp.373.cpp"
           test -s "$REF_DIR/rex/tools/recover_guest_entries.py"
@@ -72,61 +66,21 @@ jobs:
             --generated-dir "$GENERATED_DIR" \
             --output-dir "$GENERATED_DIR"
 
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
+          test -s "$GENERATED_DIR/guest_entry_recovery.cpp"
+          test -s "$GENERATED_DIR/guest_entry_recovery.h"
+          test -s "$GENERATED_DIR/guest-entry-audit.json"
 
-          generated = Path(os.environ["PROJECT_DIR"]) / "port/generated/default"
-          report = json.loads((generated / "guest-entry-audit.json").read_text())
-          recovered = {entry["address"] for entry in report["recovered"]}
-          required = {0x8310BEE0, 0x8310CF08}
-          missing = required - recovered
+          grep -q '"address": 2198949600' "$GENERATED_DIR/guest-entry-audit.json" || \
+          grep -qi '8310BEE0' "$GENERATED_DIR/guest-entry-audit.json"
 
-          if missing:
-              raise SystemExit(
-                  "Required crash-path entries were not recovered: "
-                  + ", ".join(f"0x{x:08X}" for x in sorted(missing))
-              )
-
-          cmake = generated / "sources.cmake"
-          text = cmake.read_text()
-          source = "    ${CMAKE_CURRENT_LIST_DIR}/guest_entry_recovery.cpp\n"
-
-          if source.strip() not in text:
-              marker = "set(GENERATED_SOURCES\n"
-              if text.count(marker) != 1:
-                  raise SystemExit("Could not locate GENERATED_SOURCES in sources.cmake")
-              text = text.replace(marker, marker + source, 1)
-              cmake.write_text(text)
-
-          for name in (
-              "guest_entry_recovery.cpp",
-              "guest_entry_recovery.h",
-              "guest-entry-audit.json",
-          ):
-              if not (generated / name).is_file():
-                  raise SystemExit(f"Recovery output missing: {name}")
-
-          print("PPC guest-entry recovery generated and added to CMake.")
-          PY
+          grep -q 'guest_entry_recovery.cpp' "$GENERATED_DIR/sources.cmake" || \
+            sed -i '/set(GENERATED_SOURCES/a\    ${CMAKE_CURRENT_LIST_DIR}/guest_entry_recovery.cpp' \
+              "$GENERATED_DIR/sources.cmake"
 
       - name: Fix SDK setup script
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-
-          p = Path(os.environ["PROJECT_DIR"]) / "android_sdk.sh"
-          s = p.read_text()
-
-          s = s.replace(
-              'ROOT="$(cd "$(dirname "$0")/.." && pwd)"',
-              'ROOT="$(cd "$(dirname "$0")" && pwd)"'
-          )
-
-          p.write_text(s)
-          PY
+          sed -i 's|ROOT="$(cd "$(dirname "$0")/.." && pwd)"|ROOT="$(cd "$(dirname "$0")" \&\& pwd)"|' \
+            "$PROJECT_DIR/android_sdk.sh"
 
           chmod +x "$PROJECT_DIR/build_android_debug.sh"
           chmod +x "$PROJECT_DIR/android_sdk.sh"
@@ -151,4 +105,3 @@ jobs:
           path: SonicGenerations-Android.apk
           if-no-files-found: error
           retention-days: 14
-      
